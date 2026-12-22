@@ -18,6 +18,7 @@ third parameter of `registryAndInit` is always an empty string.
 | `cutterbeam_l/_r` | the cutter beam is on | loop, light |
 | `cuttercut_l/_r` | the beam is cutting something | loop, stronger, on top of the beam |
 | `cutdone_l`, `cutdone_r` | a piece is cut off | |
+| `lamptrigger` | the headlamp is switched on or off | recognized by its sound; the id still has to be found (see `on_sound`) |
 | `death` | the player dies | not seen in the game yet |
 
 AppId / ApiKey: `src/config.h` for a release, or `[bHaptics]` in the ini, which overrides it.
@@ -34,7 +35,8 @@ Visual Studio with the C++ workload, open `LoneEcho2_bhaptics.sln`, build `Relea
   - The game fires every named event (`delegate_*`, `event_sound_*`, ...) through two functions with the 64-bit name hash
     in rdx. They are found as the call that follows the code loading `delegate_Killed` / `event_sound_player_collision`.
   - The kill function is found by its text "You have died from %s to the %s.".
-  - Wwise's `SetPosition` is exported by the exe; the sound listener is the head.
+  - Wwise's `SetPosition` is exported by the exe; the sound listener is the head. So is `PostEvent`,
+    for things that only make a sound (`on_sound`).
   - `ovr_*` functions are wrapped when the game asks `GetProcAddress` for them.
 - `effects.cpp` decides what to play. A new effect usually is one more `case symbol("...")` in `on_event`.
 - With `DebugLog=1` the log lists every event with its name: that is how to find events for new effects.

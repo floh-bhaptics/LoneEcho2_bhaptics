@@ -20,6 +20,17 @@ constexpr uint64_t symbol(const char* name) {
     return h;
 }
 
+// Wwise's 32-bit id of an event name (FNV-1). Case folds here too.
+constexpr uint32_t sound(const char* name) {
+    uint32_t h = 2166136261u;
+    for (; *name; ++name) {
+        const char c = (*name >= 'A' && *name <= 'Z') ? static_cast<char>(*name + 32) : *name;
+        h = (h * 16777619u) ^ static_cast<unsigned char>(c);
+    }
+    return h;
+}
+
+static_assert(sound("play_collision") == 0x5c943eb2u);
 static_assert(symbol("mpl_arena_a") == 0x576ed3f8428ebc4bull);
 static_assert(symbol("delegate_Killed") == 0x271f6680354363b2ull);
 

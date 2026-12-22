@@ -44,6 +44,9 @@ Sample g_path[64];
 int g_path_next = 0;
 Pose g_head{};
 bool g_have_head = false;
+Vec g_up{0, 1, 0};      // slow average of the head's up: the way the body stands
+bool g_holding[2];
+ULONGLONG g_lamp_time, g_stop_time;
 
 double seconds() {
     static const double period = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1.0 / static_cast<double>(f.QuadPart); }();
@@ -53,6 +56,27 @@ double seconds() {
 }
 
 float dot(const Vec& a, const Vec& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+Vec cross(const Vec& a, const Vec& b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+bool normalize(Vec& v) {
+    const float n = std::sqrt(dot(v, v));
+    if (n < 0.2f) return false;
+    v = {v.x / n, v.y / n, v.z / n};
+    return true;
+}
+
+// The body's axes: upright, turned the way the head looks. Not the head's own axes: looking down while sinking to the
+// floor would make that a bump from the front.
+void body_axes(Vec& right, Vec& up, Vec& front) {
+    up = g_up;
+    if (!normalize(up) || up.y > 0.7f) up = {0, 1, 0};
+    right = cross(g_head.top, g_head.front);
+    const float lean = dot(right, up);
+    right = {right.x - lean * up.x, right.y - lean * up.y, right.z - lean * up.z};
+    if (!normalize(right)) right = cross(g_head.top, g_head.front);
+    front = cross(right, up);
+}
 
 const char* by_hand(int hand, const char* left, const char* right) { return hand == 0 ? left : right; }
 
@@ -84,10 +108,11 @@ void bump_direction(Pending& bump) {
     const float dt = static_cast<float>(newest->time - oldest->time);
     const Vec v{(newest->p.x - oldest->p.x) / dt, (newest->p.y - oldest->p.y) / dt, (newest->p.z - oldest->p.z) / dt};
     const float speed = std::sqrt(dot(v, v));
-    const Vec &f = g_head.front, &t = g_head.top;
-    const Vec r{t.y * f.z - t.z * f.y, t.z * f.x - t.x * f.z, t.x * f.y - t.y * f.x};
+    Vec r, t, f;
+    body_axes(r, t, f);
     const float right = dot(v, r), front = dot(v, f), up = dot(v, t);
-    log::debug("bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f", speed, right, front, up);
+    log::debug("bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f (head: front %.2f, up %.2f)", speed, right, front, up,
+               dot(v, g_head.front), dot(v, g_head.top));
     if (speed < 0.15f || speed > 40.0f) return;  // standing still, or a teleport / level change
     if (up < -kDownShare * speed) {
         bump.down = true;
@@ -98,6 +123,33 @@ void bump_direction(Pending& bump) {
     angle = std::atan2(-right, front) * 57.29578f;
     if (g_config.angle_invert) angle = -angle;
     angle = std::fmod(angle + g_config.angle_offset + 720.0f, 360.0f);
+}
+
+// [General] DebugLog=1: the head stopped at once, but the game reported no bump. Only logged, to find missed ones.
+void log_missed_bump() {
+    const double now = seconds();
+    const Sample *s[3] = {};  // the newest, one ~40 ms old, one ~90 ms old
+    for (const Sample& p : g_path) {
+        const double age = now - p.time;
+        if (p.time == 0 || age > 0.11) continue;
+        if (!s[0] || p.time > s[0]->time) s[0] = &p;
+        if (age >= 0.035 && (!s[1] || p.time > s[1]->time)) s[1] = &p;
+        if (age >= 0.085 && (!s[2] || p.time > s[2]->time)) s[2] = &p;
+    }
+    if (!s[0] || !s[1] || !s[2] || s[1] == s[2] || s[0] == s[1]) return;
+    const auto velocity = [](const Sample& a, const Sample& b) {
+        const float dt = static_cast<float>(b.time - a.time);
+        return Vec{(b.p.x - a.p.x) / dt, (b.p.y - a.p.y) / dt, (b.p.z - a.p.z) / dt};
+    };
+    const Vec before = velocity(*s[2], *s[1]), after = velocity(*s[1], *s[0]);
+    const float fast = std::sqrt(dot(before, before));
+    if (fast < 0.6f || fast > 20.0f || dot(before, after) > 0.3f * fast * fast) return;
+    if (g_bump_time != 0 && GetTickCount64() - g_bump_time < 250) return;
+    if (!cooldown(g_stop_time, 500)) return;
+    Vec r, u, f;
+    body_axes(r, u, f);
+    log::debug("sudden stop without a bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f, holding %d %d", fast,
+               dot(before, r), dot(before, f), dot(before, u), g_holding[0], g_holding[1]);
 }
 
 void play_grab(int hand, float intensity) {
@@ -153,8 +205,10 @@ void silence() {
 
 void on_event(uint64_t event, uint64_t source) {
     switch (event) {
-        case symbol("event_sound_hand_grab_left"): { Guard g; g_grab[0].since = GetTickCount64(); break; }
-        case symbol("event_sound_hand_grab_right"): { Guard g; g_grab[1].since = GetTickCount64(); break; }
+        case symbol("event_sound_hand_grab_left"): { Guard g; g_holding[0] = true; g_grab[0].since = GetTickCount64(); break; }
+        case symbol("event_sound_hand_grab_right"): { Guard g; g_holding[1] = true; g_grab[1].since = GetTickCount64(); break; }
+        case symbol("event_sound_hand_open_left"): { Guard g; g_holding[0] = false; break; }
+        case symbol("event_sound_hand_open_right"): { Guard g; g_holding[1] = false; break; }
         // Letting go while pulling or pushing yourself along; a plain release only fires event_sound_hand_open_*.
         case symbol("event_sound_hand_push_left"):
         case symbol("event_sound_hand_push_sync_grab_char_left"): { Guard g; push(0); break; }
@@ -216,6 +270,32 @@ void on_head(const Pose& pose) {
     g_have_head = true;
     g_path[g_path_next] = {seconds(), pose.position};
     g_path_next = (g_path_next + 1) % 64;
+    constexpr float k = 0.0005f;  // about 20 s at 90 frames per second
+    g_up = {g_up.x + k * (pose.top.x - g_up.x), g_up.y + k * (pose.top.y - g_up.y), g_up.z + k * (pose.top.z - g_up.z)};
+    if (log::debug_on()) log_missed_bump();
+}
+
+// The headlamp's switch fires no game event, only a sound. Its name isn't known yet: these are guesses that cost nothing.
+// With DebugLog=1 every sound is logged with its id, to find the right one.
+void on_sound(uint32_t id) {
+    switch (id) {
+        case sound("play_headlamp"): case sound("play_headlamp_on"): case sound("play_headlamp_off"):
+        case sound("play_headlamp_toggle"): case sound("play_headlamp_click"): case sound("play_headlamp_switch"):
+        case sound("play_head_lamp_on"): case sound("play_head_lamp_off"): case sound("play_head_lamp_toggle"):
+        case sound("play_headlight_on"): case sound("play_headlight_off"): case sound("play_headlight_toggle"):
+        case sound("play_flashlight"): case sound("play_flashlight_on"): case sound("play_flashlight_off"):
+        case sound("play_flashlight_toggle"): case sound("play_flashlight_click"): case sound("play_flashlight_switch"):
+        case sound("play_helmet_light_on"): case sound("play_helmet_light_off"): case sound("play_helmet_light_toggle"):
+        case sound("play_player_headlamp_on"): case sound("play_player_headlamp_off"):
+        case sound("play_player_flashlight_on"): case sound("play_player_flashlight_off"):
+        case sound("play_jack_headlamp_on"): case sound("play_jack_headlamp_off"):
+        case sound("play_jack_flashlight_on"): case sound("play_jack_flashlight_off"): {
+            Guard g;
+            if (cooldown(g_lamp_time, 100)) haptics::play("LampTrigger", 1.0f * g_config.tools);
+            break;
+        }
+        default: break;
+    }
 }
 
 void on_rumble(int hand, float level) {

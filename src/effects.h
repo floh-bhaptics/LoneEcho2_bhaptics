@@ -10,6 +10,7 @@ struct Pose { Vec front, top, position; };  // Wwise's AkTransform
 void on_event(uint64_t event, uint64_t source);     // the game's event bus; source is a component type or an actor
 void on_kill(uint64_t cause, const char* cause_name);
 void on_head(const Pose& pose);                     // the sound listener, every frame
+void on_sound(uint32_t id);                         // a Wwise event is posted
 void on_rumble(int hand, float level);              // 0 left, 1 right; the game's controller vibration, every frame
 
 void tick();  // the mod's own thread, every ~10 ms

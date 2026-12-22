@@ -234,18 +234,62 @@ extern "C" void le2_on_event_b(const Regs* r, const uint64_t* stack) { le2_on_ev
 
 extern "C" void le2_on_kill(const Regs* r, const uint64_t*) { effects::on_kill(r->r8, NameOf(r->r8)); }
 
-// ------------------------------------------------------------------ Wwise: where the head is
+// ------------------------------------------------------------------ Wwise: sounds, and where the head is
 typedef int (*SetPositionFn)(uint64_t, const effects::Pose*);
+typedef uint32_t (*PostEventFn)(uint32_t, uint64_t, uint32_t, void*, void*, uint32_t, void*, uint32_t);
 typedef int (*SetDefaultListenersFn)(const uint64_t*, uint32_t);
 static SetPositionFn o_setPosition;
+static PostEventFn o_postEvent;
 static SetDefaultListenersFn o_setDefaultListeners;
 static std::atomic<uint64_t> g_listener{~0ull};
 
+// Only for the log: where each emitter is. Direct-mapped by object id; the game numbers them from 0 to about 1100.
+struct Emitter { uint64_t object; effects::Vec position; };
+static Emitter g_emitters[4096];
+static effects::Pose g_ear;
+static SRWLOCK g_emitterLock = SRWLOCK_INIT;
+
 static int SetPosition(uint64_t object, const effects::Pose* pose)
 {
+    if (pose != nullptr && log::debug_on())
+    {
+        AcquireSRWLockExclusive(&g_emitterLock);
+        g_emitters[object % 4096] = { object + 1, pose->position };
+        if (object == g_listener.load(std::memory_order_relaxed))
+            g_ear = *pose;
+        ReleaseSRWLockExclusive(&g_emitterLock);
+    }
     if (pose != nullptr && object == g_listener.load(std::memory_order_relaxed))
         effects::on_head(*pose);
     return o_setPosition(object, pose);
+}
+
+static void LogSound(uint32_t id, uint64_t object)
+{
+    AcquireSRWLockShared(&g_emitterLock);
+    const Emitter e = g_emitters[object % 4096];
+    const effects::Pose h = g_ear;
+    ReleaseSRWLockShared(&g_emitterLock);
+    if (e.object != object + 1)
+    {
+        log::debug("sound %08x on %llx", id, (unsigned long long)object);
+        return;
+    }
+    const effects::Vec d{e.position.x - h.position.x, e.position.y - h.position.y, e.position.z - h.position.z};
+    const effects::Vec r{h.top.y * h.front.z - h.top.z * h.front.y, h.top.z * h.front.x - h.top.x * h.front.z,
+                         h.top.x * h.front.y - h.top.y * h.front.x};
+    log::debug("sound %08x on %llx: right %.2f, up %.2f, front %.2f", id, (unsigned long long)object,
+               d.x * r.x + d.y * r.y + d.z * r.z, d.x * h.top.x + d.y * h.top.y + d.z * h.top.z,
+               d.x * h.front.x + d.y * h.front.y + d.z * h.front.z);
+}
+
+static uint32_t PostEvent(uint32_t id, uint64_t object, uint32_t flags, void* callback, void* cookie, uint32_t count,
+                          void* sources, uint32_t playing)
+{
+    if (log::debug_on())
+        LogSound(id, object);
+    effects::on_sound(id);
+    return o_postEvent(id, object, flags, callback, cookie, count, sources, playing);
 }
 
 static int SetDefaultListeners(const uint64_t* objects, uint32_t count)
@@ -463,6 +507,8 @@ static void Start()
     if (b == nullptr || b != a)
         Hook("event bus B", b, (void*)&le2_stub_event_b, &le2_original_event_b);
     Hook("player kill", FindFunctionWithText("You have died from %s to the %s."), (void*)&le2_stub_kill, &le2_original_kill);
+    Hook("Wwise PostEvent", (void*)GetProcAddress((HMODULE)g_exe, "?PostEvent@SoundEngine@AK@@YAKK_KKP6AXW4AkCallbackType@@PEAUAkCallbackInfo@@@ZPEAXKPEAUAkExternalSourceInfo@@K@Z"),
+         (void*)&PostEvent, (void**)&o_postEvent);
     Hook("Wwise SetPosition", (void*)GetProcAddress((HMODULE)g_exe, "?SetPosition@SoundEngine@AK@@YA?AW4AKRESULT@@_KAEBVAkTransform@@@Z"),
          (void*)&SetPosition, (void**)&o_setPosition);
     Hook("Wwise SetDefaultListeners", (void*)GetProcAddress((HMODULE)g_exe, "?SetDefaultListeners@SoundEngine@AK@@YA?AW4AKRESULT@@PEB_KK@Z"),
