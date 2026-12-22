@@ -1,0 +1,47 @@
+# LoneEcho2_bhaptics: building and development
+
+## Workspace events
+
+Create these in the bHaptics portal **in lowercase**. The code uses CamelCase and lowercases before calling the SDK. The
+third parameter of `registryAndInit` is always an empty string.
+
+| Event | When | Notes |
+|---|---|---|
+| `heartbeat` | once, when connected to the bHaptics Player | |
+| `grab_l`, `grab_r` | the hand grabs something | intensity follows the game's own controller vibration |
+| `pushoff_l`, `pushoff_r` | letting go while moving yourself | |
+| `thruster_l`, `thruster_r` | hand thruster on | loop, restarted every 200 ms: make the pattern about 200 ms long |
+| `boost`, `brake` | back boost, brake | not seen in the game yet |
+| `bump` | the body hits something | design it for the **front**; rotated toward the hit (angleX, offsetY), intensity from the game |
+| `toolequip_l/_r`, `toolunequip_l/_r` | a tool is taken out / put away | |
+| `cutterbeam_l/_r` | the cutter beam is on | loop, 200 ms, light |
+| `cuttercut_l/_r` | the beam is cutting something | loop, 200 ms, stronger, on top of the beam |
+| `cutdone_l`, `cutdone_r` | a piece is cut off | |
+| `death` | the player dies | not seen in the game yet |
+
+AppId / ApiKey: `src/config.h` for a release, or `[bHaptics]` in the ini, which overrides it.
+
+## Building
+
+Visual Studio with the C++ workload, open `LoneEcho2_bhaptics.sln`, build `Release|x64`. The post-build step writes
+`bin\Release\LoneEcho2_bhaptics.zip` and, if `Le2GameDir` contains the game, copies the mod there.
+
+## How it works
+
+- `winmm.dll` next to `loneecho2.exe` is loaded before the game's code. All winmm calls go on to the real DLL (`stubs.asm`).
+- `main.cpp` finds the functions to hook at start-up, without fixed addresses:
+  - The game fires every named event (`delegate_*`, `event_sound_*`, ...) through two functions with the 64-bit name hash
+    in rdx. They are found as the call that follows the code loading `delegate_Killed` / `event_sound_player_collision`.
+  - The kill function is found by its text "You have died from %s to the %s.".
+  - Wwise's `SetPosition` is exported by the exe; the sound listener is the head.
+  - `ovr_*` functions are wrapped when the game asks `GetProcAddress` for them.
+- `effects.cpp` decides what to play. A new effect usually is one more `case symbol("...")` in `on_event`.
+- With `DebugLog=1` the log lists every event with its name: that is how to find events for new effects.
+
+Tested with loneecho2.exe timestamp `61789EDA` (27 October 2021).
+
+## Credits
+
+- [le2-mod-engine](https://github.com/kotorvr/le2-mod-engine) by kotorvr (MIT): winmm pass-through and import hook.
+- [echo-symbols](https://github.com/Dualgame/echo-symbols): the name hash.
+- [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-clause).
