@@ -89,7 +89,7 @@ void worker() {
             }
             case Op::PlayLoop: {
                 if (!g_api.ws_is_connected()) break;
-                log::debug("loop %s intensity=%.2f every %d ms", c.event.c_str(), c.intensity, c.interval);
+                log::debug("loop %s intensity=%.2f pause %d ms", c.event.c_str(), c.intensity, c.interval);
                 const int id = g_api.play_loop(c.event.c_str(), -1, c.intensity, c.duration, c.angle_x, c.offset_y,
                                                c.interval, c.max_count);
                 if (id < 0) log::debug("loop %s failed (not in the workspace?)", c.event.c_str());

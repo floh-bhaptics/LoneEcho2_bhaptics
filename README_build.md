@@ -10,12 +10,13 @@ third parameter of `registryAndInit` is always an empty string.
 | `heartbeat` | once, when connected to the bHaptics Player | |
 | `grab_l`, `grab_r` | the hand grabs something | intensity follows the game's own controller vibration |
 | `pushoff_l`, `pushoff_r` | letting go while moving yourself | |
-| `thruster_l`, `thruster_r` | hand thruster on | loop, restarted every 200 ms: make the pattern about 200 ms long |
+| `thruster_l`, `thruster_r` | hand thruster on | loop without a pause, stopped at once when the thruster stops: the pattern can have any length |
 | `boost`, `brake` | back boost, brake | not seen in the game yet |
 | `bump` | the body hits something | design it for the **front**; rotated toward the hit (angleX, offsetY), intensity from the game |
+| `bumpdown` | the same, moving mostly downwards | at the bottom of the vest, not rotated |
 | `toolequip_l/_r`, `toolunequip_l/_r` | a tool is taken out / put away | |
-| `cutterbeam_l/_r` | the cutter beam is on | loop, 200 ms, light |
-| `cuttercut_l/_r` | the beam is cutting something | loop, 200 ms, stronger, on top of the beam |
+| `cutterbeam_l/_r` | the cutter beam is on | loop, light |
+| `cuttercut_l/_r` | the beam is cutting something | loop, stronger, on top of the beam |
 | `cutdone_l`, `cutdone_r` | a piece is cut off | |
 | `death` | the player dies | not seen in the game yet |
 

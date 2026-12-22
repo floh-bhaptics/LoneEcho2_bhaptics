@@ -14,9 +14,10 @@ namespace le2bh::effects {
 namespace {
 
 constexpr ULONGLONG kRumbleWaitMs = 70;    // the game's vibration for a grab or bump follows 15-35 ms after the event
-constexpr int kThrusterEveryMs = 200;      // loop interval: make the portal patterns about this long
-constexpr int kCutterEveryMs = 200;
-constexpr int kLoopMax = 150;              // 30 s: ends a loop by itself should a stop event ever be missed
+constexpr int kLoopPauseMs = 0;            // playLoop's interval is the pause between two repetitions, not their distance
+constexpr int kLoopMax = 150;              // 30 s with 200 ms patterns: ends a loop should a stop event ever be missed
+constexpr float kDownShare = 0.75f;        // a bump moving down at least this directly (about 49 degrees) is a BumpDown
+constexpr float kMaxOffsetY = 0.3f;        // further, and the pattern is shifted off the vest
 
 SRWLOCK g_lock = SRWLOCK_INIT;
 struct Guard {
@@ -30,6 +31,7 @@ struct Guard {
 struct Pending {
     ULONGLONG since = 0;  // 0: none
     float angle = 0, y = 0;
+    bool down = false;
 };
 Pending g_grab[2], g_bump;
 ULONGLONG g_push_time[2], g_boost_time, g_brake_time, g_death_time, g_bump_time;
@@ -65,8 +67,10 @@ bool cooldown(ULONGLONG& last, ULONGLONG ms) {
 float from_rumble(float level) { return std::clamp(0.25f + 0.75f * std::sqrt(level), 0.25f, 1.0f); }
 
 // Where a bump hit the body: the way the head was moving just before it. bHaptics turns counter-clockwise: 90 is left.
-void bump_direction(float& angle, float& y) {
+void bump_direction(Pending& bump) {
+    float &angle = bump.angle, &y = bump.y;
     angle = y = 0;
+    bump.down = false;
     if (!g_have_head) return;
     const double now = seconds();
     const Sample *newest = nullptr, *oldest = nullptr;
@@ -85,7 +89,11 @@ void bump_direction(float& angle, float& y) {
     const float right = dot(v, r), front = dot(v, f), up = dot(v, t);
     log::debug("bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f", speed, right, front, up);
     if (speed < 0.15f || speed > 40.0f) return;  // standing still, or a teleport / level change
-    y = std::clamp(0.5f * up / speed, -0.5f, 0.5f);
+    if (up < -kDownShare * speed) {
+        bump.down = true;
+        return;
+    }
+    y = std::clamp(0.5f * up / speed, -kMaxOffsetY, kMaxOffsetY);
     if (std::sqrt(right * right + front * front) < 0.1f * speed) return;  // straight up or down: no side
     angle = std::atan2(-right, front) * 57.29578f;
     if (g_config.angle_invert) angle = -angle;
@@ -99,7 +107,8 @@ void play_grab(int hand, float intensity) {
 
 void play_bump(float intensity) {
     g_bump.since = 0;
-    haptics::play("Bump", intensity * g_config.impact, 1.0f, g_bump.angle, g_bump.y);
+    if (g_bump.down) haptics::play("BumpDown", intensity * g_config.impact);
+    else haptics::play("Bump", intensity * g_config.impact, 1.0f, g_bump.angle, g_bump.y);
 }
 
 void push(int hand) {
@@ -108,7 +117,7 @@ void push(int hand) {
 
 void thruster(int hand, bool on) {
     const char* name = by_hand(hand, "Thruster_L", "Thruster_R");
-    if (on && !g_thruster[hand]) haptics::play_loop(name, 0.6f * g_config.thrusters, kThrusterEveryMs, kLoopMax);
+    if (on && !g_thruster[hand]) haptics::play_loop(name, 0.6f * g_config.thrusters, kLoopPauseMs, kLoopMax);
     if (!on && g_thruster[hand]) haptics::stop(name);
     g_thruster[hand] = on;
 }
@@ -117,9 +126,9 @@ void cutter(bool beam, bool cutting) {
     const char* beam_name = by_hand(g_cutter_hand, "CutterBeam_L", "CutterBeam_R");
     const char* cut_name = by_hand(g_cutter_hand, "CutterCut_L", "CutterCut_R");
     cutting = cutting && beam;
-    if (beam && !g_beam) haptics::play_loop(beam_name, 0.5f * g_config.tools, kCutterEveryMs, kLoopMax);
+    if (beam && !g_beam) haptics::play_loop(beam_name, 0.5f * g_config.tools, kLoopPauseMs, kLoopMax);
     if (!beam && g_beam) haptics::stop(beam_name);
-    if (cutting && !g_cutting) haptics::play_loop(cut_name, 0.9f * g_config.tools, kCutterEveryMs, kLoopMax);
+    if (cutting && !g_cutting) haptics::play_loop(cut_name, 0.9f * g_config.tools, kLoopPauseMs, kLoopMax);
     if (!cutting && g_cutting) haptics::stop(cut_name);
     g_beam = beam;
     g_cutting = cutting;
@@ -154,7 +163,7 @@ void on_event(uint64_t event, uint64_t source) {
         case symbol("event_sound_player_collision"): {
             Guard g;
             if (!cooldown(g_bump_time, 100)) break;
-            bump_direction(g_bump.angle, g_bump.y);
+            bump_direction(g_bump);
             g_bump.since = GetTickCount64();
             break;
         }
