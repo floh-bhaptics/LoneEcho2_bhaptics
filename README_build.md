@@ -13,12 +13,12 @@ third parameter of `registryAndInit` is always an empty string.
 | `thruster_l`, `thruster_r` | hand thruster on | loop without a pause, stopped at once when the thruster stops: the pattern can have any length |
 | `boost`, `brake` | back boost, brake | not seen in the game yet |
 | `bump` | the body hits something | design it for the **front**; rotated toward the hit (angleX, offsetY), intensity from the game |
-| `bumpdown` | the same, moving mostly downwards | at the bottom of the vest, not rotated |
+| `bumpdown` | the same, moving mostly downwards | at the bottom of the vest, not rotated. The game doesn't report all of these, so a sudden end of a fall counts too |
 | `toolequip_l/_r`, `toolunequip_l/_r` | a tool is taken out / put away | |
 | `cutterbeam_l/_r` | the cutter beam is on | loop, light |
 | `cuttercut_l/_r` | the beam is cutting something | loop, stronger, on top of the beam |
 | `cutdone_l`, `cutdone_r` | a piece is cut off | |
-| `lamptrigger` | the headlamp is switched on or off | recognized by its sound; the id still has to be found (see `on_sound`) |
+| `lamptrigger` | the headlamp is switched on or off | recognized by its two sounds (`on_sound`); the same event for both |
 | `death` | the player dies | not seen in the game yet |
 
 AppId / ApiKey: `src/config.h` for a release, or `[bHaptics]` in the ini, which overrides it.

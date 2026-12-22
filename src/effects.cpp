@@ -17,6 +17,7 @@ constexpr ULONGLONG kRumbleWaitMs = 70;    // the game's vibration for a grab or
 constexpr int kLoopPauseMs = 0;            // playLoop's interval is the pause between two repetitions, not their distance
 constexpr int kLoopMax = 150;              // 30 s with 200 ms patterns: ends a loop should a stop event ever be missed
 constexpr float kDownShare = 0.75f;        // a bump moving down at least this directly (about 49 degrees) is a BumpDown
+constexpr float kMinFall = 1.0f;           // m/s: slower stops may be the player crouching for real
 constexpr float kMaxOffsetY = 0.3f;        // further, and the pattern is shifted off the vest
 
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -125,8 +126,9 @@ void bump_direction(Pending& bump) {
     angle = std::fmod(angle + g_config.angle_offset + 720.0f, 360.0f);
 }
 
-// [General] DebugLog=1: the head stopped at once, but the game reported no bump. Only logged, to find missed ones.
-void log_missed_bump() {
+// The game reports most bumps, but only some of those onto the feet. So a fall that ends at once, with both hands free, is a
+// BumpDown too. Every other sudden stop without a reported bump is only logged.
+void find_missed_bump() {
     const double now = seconds();
     const Sample *s[3] = {};  // the newest, one ~40 ms old, one ~90 ms old
     for (const Sample& p : g_path) {
@@ -150,6 +152,9 @@ void log_missed_bump() {
     body_axes(r, u, f);
     log::debug("sudden stop without a bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f, holding %d %d", fast,
                dot(before, r), dot(before, f), dot(before, u), g_holding[0], g_holding[1]);
+    if (fast < kMinFall || dot(before, u) > -kDownShare * fast || g_holding[0] || g_holding[1]) return;
+    g_bump_time = GetTickCount64();  // should the game report it after all, it isn't played twice
+    haptics::play("BumpDown", std::clamp(0.5f * fast, 0.4f, 1.0f) * g_config.impact);
 }
 
 void play_grab(int hand, float intensity) {
@@ -198,6 +203,7 @@ void tool(int hand, bool on, uint64_t source) {
 void silence() {
     g_beam = g_cutting = g_thruster[0] = g_thruster[1] = false;
     g_grab[0].since = g_grab[1].since = g_bump.since = 0;
+    g_stop_time = GetTickCount64();  // the pause stops the player at once: no bump
     haptics::stop_all();
 }
 
@@ -272,30 +278,15 @@ void on_head(const Pose& pose) {
     g_path_next = (g_path_next + 1) % 64;
     constexpr float k = 0.0005f;  // about 20 s at 90 frames per second
     g_up = {g_up.x + k * (pose.top.x - g_up.x), g_up.y + k * (pose.top.y - g_up.y), g_up.z + k * (pose.top.z - g_up.z)};
-    if (log::debug_on()) log_missed_bump();
+    find_missed_bump();
 }
 
-// The headlamp's switch fires no game event, only a sound. Its name isn't known yet: these are guesses that cost nothing.
-// With DebugLog=1 every sound is logged with its id, to find the right one.
+// The headlamp's switch has no event with a name we know, only its sounds. In the log these two take turns: one is on, the
+// other off.
 void on_sound(uint32_t id) {
-    switch (id) {
-        case sound("play_headlamp"): case sound("play_headlamp_on"): case sound("play_headlamp_off"):
-        case sound("play_headlamp_toggle"): case sound("play_headlamp_click"): case sound("play_headlamp_switch"):
-        case sound("play_head_lamp_on"): case sound("play_head_lamp_off"): case sound("play_head_lamp_toggle"):
-        case sound("play_headlight_on"): case sound("play_headlight_off"): case sound("play_headlight_toggle"):
-        case sound("play_flashlight"): case sound("play_flashlight_on"): case sound("play_flashlight_off"):
-        case sound("play_flashlight_toggle"): case sound("play_flashlight_click"): case sound("play_flashlight_switch"):
-        case sound("play_helmet_light_on"): case sound("play_helmet_light_off"): case sound("play_helmet_light_toggle"):
-        case sound("play_player_headlamp_on"): case sound("play_player_headlamp_off"):
-        case sound("play_player_flashlight_on"): case sound("play_player_flashlight_off"):
-        case sound("play_jack_headlamp_on"): case sound("play_jack_headlamp_off"):
-        case sound("play_jack_flashlight_on"): case sound("play_jack_flashlight_off"): {
-            Guard g;
-            if (cooldown(g_lamp_time, 100)) haptics::play("LampTrigger", 1.0f * g_config.tools);
-            break;
-        }
-        default: break;
-    }
+    if (id != 0x747f2d41u && id != 0x3ebb97deu) return;
+    Guard g;
+    if (cooldown(g_lamp_time, 100)) haptics::play("LampTrigger", 1.0f * g_config.tools);
 }
 
 void on_rumble(int hand, float level) {
