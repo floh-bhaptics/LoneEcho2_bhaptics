@@ -112,8 +112,7 @@ void bump_direction(Pending& bump) {
     Vec r, t, f;
     body_axes(r, t, f);
     const float right = dot(v, r), front = dot(v, f), up = dot(v, t);
-    log::debug("bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f (head: front %.2f, up %.2f)", speed, right, front, up,
-               dot(v, g_head.front), dot(v, g_head.top));
+    log::debug("bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f", speed, right, front, up);
     if (speed < 0.15f || speed > 40.0f) return;  // standing still, or a teleport / level change
     if (up < -kDownShare * speed) {
         bump.down = true;
@@ -127,7 +126,7 @@ void bump_direction(Pending& bump) {
 }
 
 // The game reports most bumps, but only some of those onto the feet. So a fall that ends at once, with both hands free, is a
-// BumpDown too. Every other sudden stop without a reported bump is only logged.
+// BumpDown too.
 void find_missed_bump() {
     const double now = seconds();
     const Sample *s[3] = {};  // the newest, one ~40 ms old, one ~90 ms old
@@ -145,14 +144,14 @@ void find_missed_bump() {
     };
     const Vec before = velocity(*s[2], *s[1]), after = velocity(*s[1], *s[0]);
     const float fast = std::sqrt(dot(before, before));
-    if (fast < 0.6f || fast > 20.0f || dot(before, after) > 0.3f * fast * fast) return;
+    if (fast < kMinFall || fast > 20.0f || dot(before, after) > 0.3f * fast * fast) return;
+    if (g_holding[0] || g_holding[1]) return;
     if (g_bump_time != 0 && GetTickCount64() - g_bump_time < 250) return;
-    if (!cooldown(g_stop_time, 500)) return;
     Vec r, u, f;
     body_axes(r, u, f);
-    log::debug("sudden stop without a bump: speed %.2f m/s, right %.2f, front %.2f, up %.2f, holding %d %d", fast,
-               dot(before, r), dot(before, f), dot(before, u), g_holding[0], g_holding[1]);
-    if (fast < kMinFall || dot(before, u) > -kDownShare * fast || g_holding[0] || g_holding[1]) return;
+    if (dot(before, u) > -kDownShare * fast) return;
+    if (!cooldown(g_stop_time, 500)) return;
+    log::debug("unreported landing: speed %.2f m/s, up %.2f", fast, dot(before, u));
     g_bump_time = GetTickCount64();  // should the game report it after all, it isn't played twice
     haptics::play("BumpDown", std::clamp(0.5f * fast, 0.4f, 1.0f) * g_config.impact);
 }
@@ -231,7 +230,7 @@ void on_event(uint64_t event, uint64_t source) {
         case symbol("IronManStopLeftEvent"): { Guard g; thruster(0, false); break; }
         case symbol("IronManStartRightEvent"): { Guard g; thruster(1, true); break; }
         case symbol("IronManStopRightEvent"): { Guard g; thruster(1, false); break; }
-        // Boost and brake: not seen in the game yet, so both the sound and the event are used, whichever comes first.
+        // Both the event and its sound, whichever comes first.
         case symbol("delegate_BoostOn"):
         case symbol("event_sound_player_boost"): {
             Guard g;

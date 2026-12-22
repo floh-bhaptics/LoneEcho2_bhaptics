@@ -21,7 +21,7 @@ third parameter of `registryAndInit` is always an empty string.
 | `lamptrigger` | the headlamp is switched on or off | recognized by its two sounds (`on_sound`); the same event for both |
 | `death` | the player dies | not seen in the game yet |
 
-AppId / ApiKey: `src/config.h` for a release, or `[bHaptics]` in the ini, which overrides it.
+AppId / ApiKey: `src/config.h`. `[bHaptics]` in the ini overrides them.
 
 ## Building
 
@@ -39,7 +39,8 @@ Visual Studio with the C++ workload, open `LoneEcho2_bhaptics.sln`, build `Relea
     for things that only make a sound (`on_sound`).
   - `ovr_*` functions are wrapped when the game asks `GetProcAddress` for them.
 - `effects.cpp` decides what to play. A new effect usually is one more `case symbol("...")` in `on_event`.
-- With `DebugLog=1` the log lists every event with its name: that is how to find events for new effects.
+- With `[General] DebugLog=1` the log lists every event with its name and every sound with its id: that is how to find
+  events for new effects. Each build overwrites the ini in the game folder, so set it in `config\LoneEcho2_bhaptics.ini`.
 
 Tested with loneecho2.exe timestamp `61789EDA` (27 October 2021).
 

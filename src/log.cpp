@@ -13,7 +13,7 @@ namespace {
 constexpr long kMaxBytes = 60 * 1024 * 1024;
 FILE* g_file = nullptr;
 SRWLOCK g_lock = SRWLOCK_INIT;
-std::atomic<bool> g_debug{true};  // until the ini is read: start-up is always logged in full
+std::atomic<bool> g_debug{false};
 ULONGLONG g_start = 0;
 
 void write(const char* level, const char* fmt, va_list args) {

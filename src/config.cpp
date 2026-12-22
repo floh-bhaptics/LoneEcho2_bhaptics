@@ -42,7 +42,7 @@ void load_config(const std::wstring& ini) {
     g_config.death = number(ini, L"Intensity", L"Death", 1);
     g_config.angle_offset = number(ini, L"Impact", L"AngleOffset", 0);
     g_config.angle_invert = number(ini, L"Impact", L"AngleInvert", 0) != 0;
-    g_config.direct_vibration = number(ini, L"Controller", L"DirectVibration", 0) != 0;
+    g_config.direct_vibration = number(ini, L"Controller", L"DirectVibration", 1) != 0;
 }
 
 }  // namespace le2bh

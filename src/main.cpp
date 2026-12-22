@@ -243,51 +243,18 @@ static PostEventFn o_postEvent;
 static SetDefaultListenersFn o_setDefaultListeners;
 static std::atomic<uint64_t> g_listener{~0ull};
 
-// Only for the log: where each emitter is. Direct-mapped by object id; the game numbers them from 0 to about 1100.
-struct Emitter { uint64_t object; effects::Vec position; };
-static Emitter g_emitters[4096];
-static effects::Pose g_ear;
-static SRWLOCK g_emitterLock = SRWLOCK_INIT;
-
 static int SetPosition(uint64_t object, const effects::Pose* pose)
 {
-    if (pose != nullptr && log::debug_on())
-    {
-        AcquireSRWLockExclusive(&g_emitterLock);
-        g_emitters[object % 4096] = { object + 1, pose->position };
-        if (object == g_listener.load(std::memory_order_relaxed))
-            g_ear = *pose;
-        ReleaseSRWLockExclusive(&g_emitterLock);
-    }
     if (pose != nullptr && object == g_listener.load(std::memory_order_relaxed))
         effects::on_head(*pose);
     return o_setPosition(object, pose);
-}
-
-static void LogSound(uint32_t id, uint64_t object)
-{
-    AcquireSRWLockShared(&g_emitterLock);
-    const Emitter e = g_emitters[object % 4096];
-    const effects::Pose h = g_ear;
-    ReleaseSRWLockShared(&g_emitterLock);
-    if (e.object != object + 1)
-    {
-        log::debug("sound %08x on %llx", id, (unsigned long long)object);
-        return;
-    }
-    const effects::Vec d{e.position.x - h.position.x, e.position.y - h.position.y, e.position.z - h.position.z};
-    const effects::Vec r{h.top.y * h.front.z - h.top.z * h.front.y, h.top.z * h.front.x - h.top.x * h.front.z,
-                         h.top.x * h.front.y - h.top.y * h.front.x};
-    log::debug("sound %08x on %llx: right %.2f, up %.2f, front %.2f", id, (unsigned long long)object,
-               d.x * r.x + d.y * r.y + d.z * r.z, d.x * h.top.x + d.y * h.top.y + d.z * h.top.z,
-               d.x * h.front.x + d.y * h.front.y + d.z * h.front.z);
 }
 
 static uint32_t PostEvent(uint32_t id, uint64_t object, uint32_t flags, void* callback, void* cookie, uint32_t count,
                           void* sources, uint32_t playing)
 {
     if (log::debug_on())
-        LogSound(id, object);
+        log::debug("sound %08x on %llx", id, (unsigned long long)object);
     effects::on_sound(id);
     return o_postEvent(id, object, flags, callback, cookie, count, sources, playing);
 }
@@ -303,13 +270,9 @@ static int SetDefaultListeners(const uint64_t* objects, uint32_t count)
 struct HapticsBuffer { const uint8_t* samples; int count; int mode; };
 typedef int (*SubmitFn)(void*, int, const HapticsBuffer*);
 typedef int (*VibrateFn)(void*, int, float, float);
-typedef int (*SessionStatusFn)(void*, uint8_t*);
-typedef int (*InputStateFn)(void*, int, uint8_t*);
 typedef FARPROC(WINAPI* GetProcAddressFn)(HMODULE, LPCSTR);
 static SubmitFn o_submit;
 static VibrateFn o_vibrate;
-static SessionStatusFn o_sessionStatus;
-static InputStateFn o_inputState;
 static GetProcAddressFn o_getProcAddress;
 
 // Controller types: 1 left Touch, 2 right Touch.
@@ -354,34 +317,6 @@ static int SetVibration(void* session, int type, float frequency, float amplitud
     return o_vibrate(session, type, frequency, amplitude);
 }
 
-// Only watched for the log: why the game opens its menu by itself.
-static int SessionStatus(void* session, uint8_t* status)
-{
-    const int result = o_sessionStatus(session, status);
-    static std::atomic<int> s_last{-1};
-    if (result >= 0 && status != nullptr)
-    {
-        const int now = (status[0] != 0) | (status[2] != 0) << 1 | (status[6] != 0) << 2 | (status[7] != 0) << 3;
-        if (s_last.exchange(now) != now)
-            log::info("headset: visible %d, worn %d, game has focus %d, overlay open %d", now & 1, now >> 1 & 1,
-                      now >> 2 & 1, now >> 3 & 1);
-    }
-    return result;
-}
-
-static int InputState(void* session, int type, uint8_t* state)
-{
-    const int result = o_inputState(session, type, state);
-    static std::atomic<uint32_t> s_last{0};
-    if (result >= 0 && state != nullptr && (type & 3) != 0)
-    {
-        const uint32_t menu = *(const uint32_t*)(state + 8) & 0x01100000;  // ovrButton_Enter (left menu button), Home
-        if (s_last.exchange(menu) != menu)
-            log::info("menu button %s (%08x)", menu ? "pressed" : "released", menu);
-    }
-    return result;
-}
-
 static FARPROC WINAPI HookGetProcAddress(HMODULE module, LPCSTR name)
 {
     FARPROC real = o_getProcAddress(module, name);
@@ -397,16 +332,6 @@ static FARPROC WINAPI HookGetProcAddress(HMODULE module, LPCSTR name)
         o_submit = (SubmitFn)real;
         log::info("watching controller vibration");
         return (FARPROC)&SubmitVibration;
-    }
-    if (strcmp(name, "ovr_GetSessionStatus") == 0)
-    {
-        o_sessionStatus = (SessionStatusFn)real;
-        return (FARPROC)&SessionStatus;
-    }
-    if (strcmp(name, "ovr_GetInputState") == 0)
-    {
-        o_inputState = (InputStateFn)real;
-        return (FARPROC)&InputState;
     }
     return real;
 }

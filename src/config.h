@@ -4,9 +4,9 @@
 
 namespace le2bh {
 
-// The mod's bHaptics workspace. Fill these in for a release; [bHaptics] in the ini overrides them.
-inline constexpr const char* kAppId = "";
-inline constexpr const char* kApiKey = "";
+// The mod's bHaptics workspace. [bHaptics] in the ini overrides it.
+inline constexpr const char* kAppId = "6b2ac8b9006babe7632fa1b3";
+inline constexpr const char* kApiKey = "Bic6gia1Fg10Dm1VOvUa";
 
 struct Config {
     std::string app_id = kAppId;
@@ -16,7 +16,7 @@ struct Config {
     std::atomic<float> hands{1.0f}, movement{1.0f}, thrusters{1.0f}, impact{1.0f}, tools{1.0f}, death{1.0f};
     std::atomic<bool> angle_invert{false};
     std::atomic<float> angle_offset{0.0f};
-    std::atomic<bool> direct_vibration{false};
+    std::atomic<bool> direct_vibration{true};
 };
 
 extern Config g_config;
