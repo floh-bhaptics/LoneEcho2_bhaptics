@@ -14,7 +14,11 @@ third parameter of `registryAndInit` is always an empty string.
 | `boost`, `brake` | back boost, brake | not seen in the game yet |
 | `bump` | the body hits something | design it for the **front**; rotated toward the hit (angleX, offsetY), intensity from the game |
 | `bumpdown` | the same, moving mostly downwards | at the bottom of the vest, not rotated. The game doesn't report all of these, so a sudden end of a fall counts too |
-| `toolequip_l/_r`, `toolunequip_l/_r` | a tool is taken out / put away | |
+| `toolselect_l`, `toolselect_r` | the button on that wrist: opens the tool wheel | with only one tool it takes the tool out directly |
+| `toolequip_l/_r`, `toolunequip_l/_r` | a tool is taken out / put away | switching plays both, about 0.8 s apart |
+| `scanner_l`, `scanner_r` | the scanner's trigger is held | loop |
+| `magehand_l`, `magehand_r` | the mage hand's trigger is held | loop |
+| `faraday_l`, `faraday_r` | the faraday projector fires | once; weaker when there is nothing to project onto |
 | `cutterbeam_l/_r` | the cutter beam is on | loop, light |
 | `cuttercut_l/_r` | the beam is cutting something | loop, stronger, on top of the beam |
 | `cutdone_l`, `cutdone_r` | a piece is cut off | |

@@ -23,5 +23,6 @@ Delete `winmm.dll` and the `LoneEcho2_bhaptics` folder from `bin\win10`.
 
 ## Effects
 
-Grabbing, pushing off, hand thrusters, boost and brake, bumping into things (with direction), cutter, tools, headlamp,
-shooting, getting hurt by biomass and spores, bursting cysts, death.
+Grabbing, pushing off, hand thrusters, boost and brake, bumping into things (with direction), selecting and using all the
+tools (cutter, scanner, mage hand, faraday projector, cure gun), headlamp, getting hurt by
+biomass and spores, bursting cysts, death.

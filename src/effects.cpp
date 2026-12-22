@@ -19,6 +19,7 @@ constexpr int kLoopMax = 150;              // 30 s with 200 ms patterns: ends a 
 constexpr float kDownShare = 0.75f;        // a bump moving down at least this directly (about 49 degrees) is a BumpDown
 constexpr float kMinFall = 1.0f;           // m/s: slower stops may be the player crouching for real
 constexpr ULONGLONG kShotMs = 150;          // trigger and shot belong together when at most this far apart (seen: 0-16 ms)
+constexpr ULONGLONG kFaradayMs = 100;      // a projection that works is reported up to about 30 ms after the trigger
 constexpr float kMaxOffsetY = 0.3f;        // further, and the pattern is shifted off the vest
 
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -52,6 +53,8 @@ ULONGLONG g_lamp_time, g_stop_time;
 uint16_t g_player = 0xffff;                  // the player's actor in the current level
 ULONGLONG g_trigger_time, g_fired_time, g_damage_time, g_spore_time, g_cyst_time;
 int g_gun_hand = 1;
+ULONGLONG g_select_time[2], g_faraday[2];    // g_faraday: trigger pulled, waiting for the projection. 0: none
+const char* g_tool_loop[2] = {};             // scanner or mage hand in use
 
 double seconds() {
     static const double period = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1.0 / static_cast<double>(f.QuadPart); }();
@@ -194,7 +197,23 @@ void cutter(bool beam, bool cutting) {
     g_cutting = cutting;
 }
 
+// Tools that work for as long as the trigger is held.
+void tool_loop(int hand, const char* name, float intensity) {
+    if (g_tool_loop[hand] == name) return;
+    if (g_tool_loop[hand] != nullptr) haptics::stop(g_tool_loop[hand]);
+    if (name != nullptr) haptics::play_loop(name, intensity * g_config.tools, kLoopPauseMs, kLoopMax);
+    g_tool_loop[hand] = name;
+}
+
+// Full strength when something is projected, weak when there is nothing to project onto.
+void play_faraday(int hand, bool projected) {
+    g_faraday[hand] = 0;
+    haptics::play(by_hand(hand, "Faraday_L", "Faraday_R"), (projected ? 1.0f : 0.4f) * g_config.tools);
+}
+
 void tool(int hand, bool on, uint64_t source) {
+    tool_loop(hand, nullptr, 0);
+    g_faraday[hand] = 0;
     if (source == symbol("R16CutterTool")) {
         cutter(false, false);
         if (on) g_cutter_hand = hand;
@@ -211,14 +230,29 @@ void shot() {
     haptics::play(by_hand(g_gun_hand, "GunShot_L", "GunShot_R"), 1.0f * g_config.gun);
 }
 
-void trigger(int hand) {
-    g_gun_hand = hand;
-    g_trigger_time = GetTickCount64();
-    shot();
+// The trigger of the tool in this hand. The cutter has its own events.
+void trigger(int hand, bool pressed, uint64_t source) {
+    if (!pressed) {
+        tool_loop(hand, nullptr, 0);
+        return;
+    }
+    switch (source) {
+        case symbol("R16CureGunTool"):
+            g_gun_hand = hand;
+            g_trigger_time = GetTickCount64();
+            shot();
+            break;
+        case symbol("R16FaradayProjector"): g_faraday[hand] = GetTickCount64(); break;
+        case symbol("R16IOScanner"): tool_loop(hand, by_hand(hand, "Scanner_L", "Scanner_R"), 0.6f); break;
+        case symbol("R16Magehand"): tool_loop(hand, by_hand(hand, "MageHand_L", "MageHand_R"), 0.7f); break;
+        default: break;
+    }
 }
 
 void silence() {
     g_beam = g_cutting = g_thruster[0] = g_thruster[1] = false;
+    g_tool_loop[0] = g_tool_loop[1] = nullptr;
+    g_faraday[0] = g_faraday[1] = 0;
     g_grab[0].since = g_grab[1].since = g_bump.since = 0;
     g_stop_time = GetTickCount64();  // the pause stops the player at once: no bump
     haptics::stop_all();
@@ -261,11 +295,25 @@ void on_event(uint64_t event, uint64_t source, uint64_t ref) {
             if (static_cast<uint16_t>(ref) != 0xffff) g_player = static_cast<uint16_t>(ref);
             break;
         }
-        case symbol("delegate_InputPressedLeft"):
-        case symbol("delegate_InputPressedRight"): {
-            if (source != symbol("R16CureGunTool")) break;
+        case symbol("delegate_InputPressedLeft"): { Guard g; trigger(0, true, source); break; }
+        case symbol("delegate_InputPressedRight"): { Guard g; trigger(1, true, source); break; }
+        case symbol("delegate_InputReleasedLeft"): { Guard g; trigger(0, false, source); break; }
+        case symbol("delegate_InputReleasedRight"): { Guard g; trigger(1, false, source); break; }
+        case symbol("delegate_FaradayProjectorOn"): {  // also comes from the target
+            if (source != symbol("R16FaradayProjector")) break;
             Guard g;
-            trigger(event == symbol("delegate_InputPressedLeft") ? 0 : 1);
+            for (int hand = 0; hand < 2; ++hand)
+                if (g_faraday[hand] != 0) play_faraday(hand, true);
+            break;
+        }
+        // The button on the wrist: opens the tool wheel, or takes the tool out when there is only one. Every button in the
+        // game has this event; the two on the wrists have no name we know, only these numbers.
+        case symbol("delegate_OnPressStarted"): {
+            const int hand = source == 0xc6f16c4e518f8f40u ? 0 : source == 0x8c868de496fdf07au ? 1 : -1;
+            if (hand < 0) break;
+            Guard g;
+            if (cooldown(g_select_time[hand], 200))
+                haptics::play(by_hand(hand, "ToolSelect_L", "ToolSelect_R"), 0.8f * g_config.tools);
             break;
         }
         case symbol("delegate_Fired"): {  // also comes from each bullet
@@ -365,6 +413,8 @@ void tick() {
     const ULONGLONG now = GetTickCount64();
     for (int hand = 0; hand < 2; ++hand)
         if (g_grab[hand].since != 0 && now - g_grab[hand].since > kRumbleWaitMs) play_grab(hand, 0.4f);
+    for (int hand = 0; hand < 2; ++hand)
+        if (g_faraday[hand] != 0 && now - g_faraday[hand] > kFaradayMs) play_faraday(hand, false);
     if (g_bump.since != 0 && now - g_bump.since > kRumbleWaitMs) play_bump(0.4f);
 }
 
