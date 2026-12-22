@@ -19,6 +19,10 @@ third parameter of `registryAndInit` is always an empty string.
 | `cuttercut_l/_r` | the beam is cutting something | loop, stronger, on top of the beam |
 | `cutdone_l`, `cutdone_r` | a piece is cut off | |
 | `lamptrigger` | the headlamp is switched on or off | recognized by its two sounds (`on_sound`); the same event for both |
+| `gunshot_l`, `gunshot_r` | the cure gun fires | only the right hand seen so far |
+| `damage` | biomass touches the player | comes about every 190 ms while it lasts: keep it short (up to 200 ms) |
+| `sporedamage` | spores from a burst cyst hurt the player | one hit, replaces `damage` |
+| `cystburst` | a cyst bursts and pushes the player away | a blast; the direction is not known, so front or all around |
 | `death` | the player dies | not seen in the game yet |
 
 AppId / ApiKey: `src/config.h`. `[bHaptics]` in the ini overrides them.

@@ -13,7 +13,7 @@ struct Config {
     std::string api_key = kApiKey;
     bool debug_log = false;
     // Read on the game's threads while the mod's thread is still loading the ini.
-    std::atomic<float> hands{1.0f}, movement{1.0f}, thrusters{1.0f}, impact{1.0f}, tools{1.0f}, death{1.0f};
+    std::atomic<float> hands{1.0f}, movement{1.0f}, thrusters{1.0f}, impact{1.0f}, tools{1.0f}, gun{1.0f}, damage{1.0f}, death{1.0f};
     std::atomic<bool> angle_invert{false};
     std::atomic<float> angle_offset{0.0f};
     std::atomic<bool> direct_vibration{true};

@@ -39,6 +39,8 @@ void load_config(const std::wstring& ini) {
     g_config.thrusters = number(ini, L"Intensity", L"Thrusters", 1);
     g_config.impact = number(ini, L"Intensity", L"Impact", 1);
     g_config.tools = number(ini, L"Intensity", L"Tools", 1);
+    g_config.gun = number(ini, L"Intensity", L"Gun", 1);
+    g_config.damage = number(ini, L"Intensity", L"Damage", 1);
     g_config.death = number(ini, L"Intensity", L"Death", 1);
     g_config.angle_offset = number(ini, L"Impact", L"AngleOffset", 0);
     g_config.angle_invert = number(ini, L"Impact", L"AngleInvert", 0) != 0;

@@ -227,7 +227,7 @@ extern "C" void le2_on_event_a(const Regs* r, const uint64_t*)
 {
     if (log::debug_on())
         LogEvent(r);
-    effects::on_event(r->rdx, r->r9);
+    effects::on_event(r->rdx, r->r9, r->r8);
 }
 
 extern "C" void le2_on_event_b(const Regs* r, const uint64_t* stack) { le2_on_event_a(r, stack); }

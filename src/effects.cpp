@@ -18,6 +18,7 @@ constexpr int kLoopPauseMs = 0;            // playLoop's interval is the pause b
 constexpr int kLoopMax = 150;              // 30 s with 200 ms patterns: ends a loop should a stop event ever be missed
 constexpr float kDownShare = 0.75f;        // a bump moving down at least this directly (about 49 degrees) is a BumpDown
 constexpr float kMinFall = 1.0f;           // m/s: slower stops may be the player crouching for real
+constexpr ULONGLONG kShotMs = 150;          // trigger and shot belong together when at most this far apart (seen: 0-16 ms)
 constexpr float kMaxOffsetY = 0.3f;        // further, and the pattern is shifted off the vest
 
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -48,6 +49,9 @@ bool g_have_head = false;
 Vec g_up{0, 1, 0};      // slow average of the head's up: the way the body stands
 bool g_holding[2];
 ULONGLONG g_lamp_time, g_stop_time;
+uint16_t g_player = 0xffff;                  // the player's actor in the current level
+ULONGLONG g_trigger_time, g_fired_time, g_damage_time, g_spore_time, g_cyst_time;
+int g_gun_hand = 1;
 
 double seconds() {
     static const double period = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1.0 / static_cast<double>(f.QuadPart); }();
@@ -199,6 +203,20 @@ void tool(int hand, bool on, uint64_t source) {
                   0.7f * g_config.tools);
 }
 
+// The gun reports the shot, the cure gun tool the hand, in either order. Enemies may have guns too, but no trigger.
+void shot() {
+    const ULONGLONG now = GetTickCount64();
+    if (g_trigger_time == 0 || g_fired_time == 0 || now - g_trigger_time > kShotMs || now - g_fired_time > kShotMs) return;
+    g_trigger_time = g_fired_time = 0;
+    haptics::play(by_hand(g_gun_hand, "GunShot_L", "GunShot_R"), 1.0f * g_config.gun);
+}
+
+void trigger(int hand) {
+    g_gun_hand = hand;
+    g_trigger_time = GetTickCount64();
+    shot();
+}
+
 void silence() {
     g_beam = g_cutting = g_thruster[0] = g_thruster[1] = false;
     g_grab[0].since = g_grab[1].since = g_bump.since = 0;
@@ -208,7 +226,7 @@ void silence() {
 
 }  // namespace
 
-void on_event(uint64_t event, uint64_t source) {
+void on_event(uint64_t event, uint64_t source, uint64_t ref) {
     switch (event) {
         case symbol("event_sound_hand_grab_left"): { Guard g; g_holding[0] = true; g_grab[0].since = GetTickCount64(); break; }
         case symbol("event_sound_hand_grab_right"): { Guard g; g_holding[1] = true; g_grab[1].since = GetTickCount64(); break; }
@@ -230,6 +248,53 @@ void on_event(uint64_t event, uint64_t source) {
         case symbol("IronManStopLeftEvent"): { Guard g; thruster(0, false); break; }
         case symbol("IronManStartRightEvent"): { Guard g; thruster(1, true); break; }
         case symbol("IronManStopRightEvent"): { Guard g; thruster(1, false); break; }
+        // Fingers move all the time, and only the player's are reported: this tells which actor is the player.
+        case symbol("event_sound_finger_left_down"):
+        case symbol("event_sound_finger_left_up"):
+        case symbol("event_sound_finger_right_down"):
+        case symbol("event_sound_finger_right_up"):
+        case symbol("event_sound_thumb_left_down"):
+        case symbol("event_sound_thumb_left_up"):
+        case symbol("event_sound_thumb_right_down"):
+        case symbol("event_sound_thumb_right_up"): {
+            Guard g;
+            if (static_cast<uint16_t>(ref) != 0xffff) g_player = static_cast<uint16_t>(ref);
+            break;
+        }
+        case symbol("delegate_InputPressedLeft"):
+        case symbol("delegate_InputPressedRight"): {
+            if (source != symbol("R16CureGunTool")) break;
+            Guard g;
+            trigger(event == symbol("delegate_InputPressedLeft") ? 0 : 1);
+            break;
+        }
+        case symbol("delegate_Fired"): {  // also comes from each bullet
+            if (source != symbol("R16Gun")) break;
+            Guard g;
+            g_fired_time = GetTickCount64();
+            shot();
+            break;
+        }
+        // Spores of a burst cyst. The game reports a normal damage with it, which must not play as well.
+        case symbol("SporeDamage"): {
+            Guard g;
+            if (cooldown(g_spore_time, 300)) haptics::play("SporeDamage", 1.0f * g_config.damage);
+            g_damage_time = GetTickCount64();
+            break;
+        }
+        // Everything that can break has this. Touching biomass: about every 190 ms for as long as it lasts.
+        case symbol("delegate_OnDamaged"): {
+            if (source != symbol("R16Damageable")) break;
+            Guard g;
+            if (static_cast<uint16_t>(ref) != g_player || g_player == 0xffff) break;
+            if (cooldown(g_damage_time, 120)) haptics::play("Damage", 0.8f * g_config.damage);
+            break;
+        }
+        case symbol("delegate_OnCystPushedPlayer"): {
+            Guard g;
+            if (cooldown(g_cyst_time, 300)) haptics::play("CystBurst", 1.0f * g_config.damage);
+            break;
+        }
         // Both the event and its sound, whichever comes first.
         case symbol("delegate_BoostOn"):
         case symbol("event_sound_player_boost"): {
